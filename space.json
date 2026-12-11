@@ -1,8 +1,0 @@
-{
-  "description": "Fees Checker website: paste a wallet address and see claimable creator fees across Clanker, Montra, and Bankr on every supported chain, with per-token claim links. Read-only, no wallet connection.",
-  "entry": "client/dist/index.html",
-  "name": "Fees Checker",
-  "platformVersion": 33,
-  "runtime": "typescript",
-  "slug": "fee-checker-2"
-}
