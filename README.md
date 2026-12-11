@@ -14,25 +14,39 @@ Website: Fees Checker (X: [@FeesChecker_](https://x.com/FeesChecker_))
 2. The server checks all three markets live (no data is stored).
 3. Results are grouped by market, chain, and token, with USD estimates where a reliable price exists. Claim via the button on each row — claiming always happens on the market's own site, and funds always go to the fee owner.
 
+## Stack
+
+Next.js 15 (App Router) + React 19 + Tailwind CSS 4. All market reads happen
+server-side in `app/api/check/route.ts` (the Clanker API sends no CORS headers,
+so the browser cannot call it directly). The page itself is a static client
+component that POSTs the pasted address to `/api/check`.
+
 ## Source layout
 
-This is the source of the Fees Checker web app as built on the Muse TypeScript space runtime:
+- `app/page.tsx` — the whole site: header, hero, checker, markets, partners, how-it-works, features, FAQ, footer
+- `app/api/check/route.ts` — POST `/api/check` route handler (`maxDuration = 60`)
+- `lib/fees.ts` — the fee-checking logic: Clanker (on-chain + API), Montra, Bankr, CoinGecko ETH/USD
+- `app/globals.css` — Tailwind theme + brand tokens
+- `public/` — market logos + Fees Checker logo
 
-- `client/` — React 19 client (Vite-style build via `@hatch/space-sdk/build`)
-- `server/src/actions.ts` — server actions: live fee reads for all three markets
-- `server/src/schema.ts` — stateless checker, no tables
-- `drizzle/` — SQL migrations (empty schema; nothing is stored)
-- `client/src/assets/` — market logos + Fees Checker logo
-
-## Run
+## Run locally
 
 ```bash
 bun install
 bun run typecheck
 bun run build
+bun run start
 ```
 
-> Note: `@hatch/space-sdk` is referenced as a local file dependency from the Muse runtime (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`). Running this source outside the Muse space runtime requires providing that SDK yourself.
+## Deploy
+
+Import this repo into Vercel. Framework preset: **Next.js** (auto-detected, no
+`vercel.json` needed). No environment variables are required.
+
+Caveat: a Montra check for a wallet with close to 200 launched tokens fetches
+up to 200 token details and can approach the 60-second serverless limit on
+Vercel. For typical wallets with a handful of tokens, a check finishes in a
+few seconds.
 
 ## Safety
 
