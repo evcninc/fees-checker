@@ -1,17 +1,18 @@
 # Fees Checker
 
-Paste a wallet address and see your claimable creator fees across **Clanker**, **Montra**, and **Bankr** — on every chain each market supports. Read-only: no wallet connection, no signature, no account. Every result row links straight to that token's own page on the market so you can claim there.
+Paste a wallet address and see your claimable creator fees across **Clanker**, **Montra**, **Bankr**, and **Pons** — on every chain each market supports. Read-only: no wallet connection, no signature, no account. Every result row links straight to that token's own page on the market so you can claim there.
 
 - **Clanker** — per-token waiting fees across all live chains (Base, BNB Chain, Monad, Robinhood Chain, X Layer, Arc, Elysium), Base totals cross-checked on-chain against FeeEscrow v5 / FeeLocker v4. Claim buttons open the token's admin page.
 - **Montra** — creator fees per token on Elysium, shown in the pool's actual pair currency (a MONTRA-paired token shows MONTRA fees, not HYPE), with a separate subtotal per currency and splitter/holder-routed fees shown separately.
 - **Bankr** — Doppler + Hook launches and Launch v3 tokens across Base, Robinhood Chain, Arbitrum, Arc, Ethereum, BNB Chain, and Elysium.
+- **Pons** — Robinhood Chain only. Claimable fee-escrow balances read on-chain per stack (v2/v3) in the pair asset (ETH, USDG, tokenized stocks), plus per-token pending-sweep estimates (70% of the trade fee + full creator tax) from the curve/hook. v1 tokens are counted but not read.
 
 Website: Fees Checker (X: [@FeesChecker_](https://x.com/FeesChecker_))
 
 ## How it works
 
 1. Paste the wallet address that launched your tokens.
-2. The server checks all three markets live (no data is stored).
+2. The server checks all four markets live (no data is stored).
 3. Results are grouped by market, chain, and token, with USD estimates where a reliable price exists. Claim via the button on each row — claiming always happens on the market's own site, and funds always go to the fee owner.
 
 ## Stack
@@ -25,7 +26,7 @@ component that POSTs the pasted address to `/api/check`.
 
 - `app/page.tsx` — the whole site: header, hero, checker, markets, partners, how-it-works, features, FAQ, footer
 - `app/api/check/route.ts` — POST `/api/check` route handler (`maxDuration = 60`)
-- `lib/fees.ts` — the fee-checking logic: Clanker (on-chain + API), Montra, Bankr, CoinGecko ETH/USD
+- `lib/fees.ts` — the fee-checking logic: Clanker (on-chain + API), Montra, Bankr, Pons (profile API + on-chain escrow/pending), CoinGecko ETH/USD
 - `app/globals.css` — Tailwind theme + brand tokens
 - `public/` — market logos + Fees Checker logo
 
