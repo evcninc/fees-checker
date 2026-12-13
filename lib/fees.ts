@@ -37,6 +37,21 @@
 //   NOT in creator-fees; they are discovered via
 //   GET /launches?launcher=<addr>&provider=bankr_v3 and read per token
 //   via GET /launch-v3/<token>/fees?account=<addr> (both verified).
+// - Pons (Robinhood Chain 4663 only, docs.ponsfamily.com, verified
+//   live 13 Dec 2026): launches from GET ponsfamily.com/api/profile/
+//   <wallet> (deployer-keyed; each launch carries protocol, stage,
+//   quote asset, curve/poolId, factory and fees.creatorRecipient).
+//   Claimable now = fee-escrow balances read on-chain per stack
+//   (v3, v2, archived v2, legacy v2 — balances are per stack):
+//   balanceOf(wallet) for ETH, balanceOfToken(wallet, asset) for
+//   ERC-20 quote assets and buyback-vest releases of the launched
+//   token. Fees still accruing (curve quoteFeeBalance +
+//   creatorTaxBalance before graduation, hook pendingFees +
+//   pendingCreatorTax after) are shown per token as a pending-sweep
+//   estimate: creator share is 70% of the 1% trade fee plus 100% of
+//   the creator tax, halved on the quote side when buyback is on.
+//   v1 tokens (Uniswap v3 pool + locker) have no escrow read, so
+//   only their count is reported. USD from the profile quoteUsd map.
 // - CoinGecko ETH/USD for valuing ETH/WETH amounts. HYPE is never
 //   converted to USD (no reliable price source for it).
 
@@ -52,6 +67,9 @@ const BASE_RPC = "https://mainnet.base.org";
 const MONTRA_API = "https://api.montramarkets.xyz/api";
 const BANKR_API = "https://api.bankr.bot";
 const MONTRA_DETAIL_CAP = 200;
+const PONS_API = "https://ponsfamily.com/api";
+const ROBINHOOD_RPC = "https://rpc.mainnet.chain.robinhood.com";
+const PONS_TOKEN_CAP = 100;
 
 const sectionError = z.object({
   status: z.literal("error"),
@@ -134,6 +152,33 @@ const bankrToken = z.object({
   claimed1: z.string(),
 });
 
+const ponsBalance = z.object({
+  stack: z.string(),
+  symbol: z.string(),
+  address: z.string(),
+  decimals: z.number(),
+  amountRaw: z.string(),
+  amount: z.string(),
+  usd: z.number().nullable(),
+});
+
+// Per-token fees still accruing on the curve/hook, not yet swept into
+// the escrow — an estimate of the creator share, labelled pending.
+const ponsToken = z.object({
+  address: z.string(),
+  name: z.string(),
+  symbol: z.string(),
+  protocol: z.string(),
+  stage: z.string(),
+  quoteSymbol: z.string(),
+  quoteAddress: z.string(),
+  quoteDecimals: z.number(),
+  pendingRaw: z.string(),
+  pendingAmount: z.string(),
+  pendingUsd: z.number().nullable(),
+  claimUrl: z.string(),
+});
+
 const checkResponse = z.object({
   address: z.string(),
   checkedAt: z.string(),
@@ -175,13 +220,30 @@ const checkResponse = z.object({
     }),
     sectionError,
   ]),
+  pons: z.union([
+    z.object({
+      status: z.literal("ok"),
+      tokenCount: z.number(),
+      checkedCount: z.number(),
+      truncated: z.boolean(),
+      // v1 launches have no escrow balance to read; count only.
+      v1Count: z.number(),
+      // Tokens whose fees route to holders, not the creator.
+      holdersCount: z.number(),
+      balances: z.array(ponsBalance),
+      tokens: z.array(ponsToken),
+      totalUsd: z.number().nullable(),
+      pendingUsd: z.number().nullable(),
+    }),
+    sectionError,
+  ]),
 });
 
 export type CheckResponse = z.infer<typeof checkResponse>;
 
 /** Runs the full fee check for one wallet address. All reads are server-side. */
 export async function checkFees(address: string): Promise<CheckResponse> {
-  const [ethUsd, clanker, montra, bankr] = await Promise.all([
+  const [ethUsd, clanker, montra, bankr, pons] = await Promise.all([
     fetchEthUsd(),
     checkClanker(address).catch((e: unknown) => ({
       status: "error" as const,
@@ -194,6 +256,10 @@ export async function checkFees(address: string): Promise<CheckResponse> {
     checkBankr(address).catch((e: unknown) => ({
       status: "error" as const,
       error: errText(e, "Could not reach the Bankr API. Try again in a moment."),
+    })),
+    checkPons(address).catch((e: unknown) => ({
+      status: "error" as const,
+      error: errText(e, "Could not reach Pons. Try again in a moment."),
     })),
   ]);
 
@@ -225,6 +291,7 @@ export async function checkFees(address: string): Promise<CheckResponse> {
     clanker,
     montra,
     bankr,
+    pons,
   };
 }
 
@@ -787,4 +854,316 @@ async function fetchBankrV3Tokens(
   } catch {
     return { rows: [], launchedCount: 0 };
   }
+}
+
+// ---------- Pons (Robinhood Chain) ----------
+
+// Fee escrows are per stack: a token pays into the escrow of the stack
+// that launched it (docs.ponsfamily.com/developers/contracts and
+// /v3/contracts, verified live 13 Dec 2026). Migration factories share
+// the archived escrow; their hook is unknown, so their pending fees
+// are not read, only escrow balances.
+const PONS_STACKS: Record<
+  string,
+  { label: string; escrow: string; hook: string | null }
+> = {
+  // v3 factory (proxy)
+  "0x134216de473810945cd63d6c874e7a5c42e64ced": {
+    label: "v3",
+    escrow: "0xBb7CfC31ce0f041D8C63C6A21d8C1076e29EE95C",
+    hook: "0xB496109611aAFb4F4B3792fff19F7bc80e5D65Cc",
+  },
+  // v2 active factory
+  "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e": {
+    label: "v2",
+    escrow: "0xd3AFEB2a57f70eF218Aa82451c51B2fb0416Ac9e",
+    hook: "0xE5e702641Ea86F4ae6cC3cDaeD2B886f976Be044",
+  },
+  // v2 archived factory + migration factories (shared escrow)
+  "0x7e1eabd52ae29598e6483f72dcf1a70b14284db8": {
+    label: "v2 archived",
+    escrow: "0xbc39B6502E1a6Ab36E4A5c5026A35F08342A0A9c",
+    hook: "0x8e99D2009D60A917e9B1c00C04C077b8c0c3a044",
+  },
+  "0x050e5c224466e2d377a7e555e139d51268239b39": {
+    label: "v2 archived",
+    escrow: "0xbc39B6502E1a6Ab36E4A5c5026A35F08342A0A9c",
+    hook: null,
+  },
+  "0xf72c4be7c8d3071537436c37ee8f84e9f61227d1": {
+    label: "v2 archived",
+    escrow: "0xbc39B6502E1a6Ab36E4A5c5026A35F08342A0A9c",
+    hook: null,
+  },
+  "0x22e9504714c7cdfb464863d3c7df61b27b05ef79": {
+    label: "v2 archived",
+    escrow: "0xbc39B6502E1a6Ab36E4A5c5026A35F08342A0A9c",
+    hook: null,
+  },
+  // v2 legacy factory
+  "0xd3c2280f23d813be8f9a6b5452753eff7799fd7": {
+    label: "v2 legacy",
+    escrow: "0xB4aB0E615F13859fb612f4163d48D3aFE6bFAC78",
+    hook: "0x8E397FA55822437BCA19cEBfe5aF9B23B09D2044",
+  },
+};
+
+const PONS_ESCROWS = [
+  ...new Map(
+    Object.values(PONS_STACKS).map((s) => [s.escrow.toLowerCase(), s]),
+  ).values(),
+];
+
+// Selectors (keccak256 of the signature, first 4 bytes).
+const SEL_BALANCE_OF = "0x70a08231"; // balanceOf(address)
+const SEL_BALANCE_OF_TOKEN = "0xf59e38b7"; // balanceOfToken(address,address)
+const SEL_QUOTE_FEE_BALANCE = "0xed479c47"; // quoteFeeBalance()
+const SEL_CREATOR_TAX_BALANCE = "0xdb2bd533"; // creatorTaxBalance()
+const SEL_PENDING_FEES = "0x359b4f30"; // pendingFees(bytes32,address)
+const SEL_PENDING_CREATOR_TAX = "0xc8eaa792"; // pendingCreatorTax(bytes32,address)
+
+async function rhCall(to: string, data: string): Promise<bigint> {
+  const out = (await fetchJson(ROBINHOOD_RPC, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "user-agent": "FeesChecker/1.0",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_call",
+      params: [{ to, data }, "latest"],
+    }),
+  })) as { result?: string; error?: { message?: string } };
+  if (out.error) throw new Error(out.error.message ?? "RPC error");
+  if (!out.result || out.result === "0x") return 0n;
+  return BigInt(out.result);
+}
+
+interface PonsLaunch {
+  address: string;
+  name?: string;
+  symbol?: string;
+  protocol?: string;
+  stage?: string;
+  factory?: string;
+  curve?: string | null;
+  poolId?: string | null;
+  buybackEnabled?: boolean;
+  priceUsd?: number | null;
+  quote?: {
+    address?: string;
+    symbol?: string;
+    decimals?: number;
+    isNative?: boolean;
+  };
+  fees?: {
+    recipient?: string | null;
+    creatorRecipient?: string | null;
+    distributor?: string | null;
+  };
+}
+
+async function checkPons(address: string) {
+  const who = padAddress(address);
+  const lower = address.toLowerCase();
+
+  // Launch list is best-effort: escrow ETH balances below stand on
+  // their own even if the profile API is down.
+  let launches: PonsLaunch[] = [];
+  let quoteUsd: Record<string, number> = {};
+  let profileOk = false;
+  try {
+    const data = (await fetchJson(`${PONS_API}/profile/${address}`, {
+      headers: { "user-agent": "FeesChecker/1.0" },
+    })) as { launches?: PonsLaunch[]; quoteUsd?: Record<string, number> };
+    launches = (data.launches ?? []).filter((l) => ADDRESS_RE.test(l.address));
+    quoteUsd = data.quoteUsd ?? {};
+    profileOk = true;
+  } catch {
+    launches = [];
+  }
+  const usdOf = (asset: string): number | null => {
+    const v = quoteUsd[asset.toLowerCase()];
+    return typeof v === "number" && v > 0 ? v : null;
+  };
+
+  // Escrow balances: ETH on every stack, plus each ERC-20 asset this
+  // wallet's launches can credit (quote assets, and the launched
+  // token itself for buyback-vest releases).
+  type BalanceRead = {
+    stack: string;
+    symbol: string;
+    asset: string;
+    decimals: number;
+    priceUsd: number | null;
+    call: Promise<bigint>;
+  };
+  const reads: BalanceRead[] = PONS_ESCROWS.map((s) => ({
+    stack: s.label,
+    symbol: "ETH",
+    asset: ZERO,
+    decimals: 18,
+    priceUsd: usdOf(ZERO),
+    call: rhCall(s.escrow, `${SEL_BALANCE_OF}${who}`),
+  }));
+  const seenAsset = new Set<string>();
+  for (const l of launches) {
+    const stack = PONS_STACKS[(l.factory ?? "").toLowerCase()];
+    if (!stack) continue;
+    const assets: Array<{ asset: string; symbol: string; decimals: number; priceUsd: number | null }> = [];
+    if (l.quote && !l.quote.isNative && l.quote.address && ADDRESS_RE.test(l.quote.address)) {
+      assets.push({
+        asset: l.quote.address,
+        symbol: l.quote.symbol ?? "?",
+        decimals: typeof l.quote.decimals === "number" ? l.quote.decimals : 18,
+        priceUsd: usdOf(l.quote.address),
+      });
+    }
+    if (l.buybackEnabled) {
+      assets.push({
+        asset: l.address,
+        symbol: l.symbol ?? "?",
+        decimals: 18,
+        priceUsd:
+          typeof l.priceUsd === "number" && l.priceUsd > 0 ? l.priceUsd : null,
+      });
+    }
+    for (const a of assets) {
+      const key = `${stack.escrow.toLowerCase()}:${a.asset.toLowerCase()}`;
+      if (seenAsset.has(key) || reads.length >= 120) continue;
+      seenAsset.add(key);
+      reads.push({
+        stack: stack.label,
+        symbol: a.symbol,
+        asset: a.asset,
+        decimals: a.decimals,
+        priceUsd: a.priceUsd,
+        call: rhCall(
+          stack.escrow,
+          `${SEL_BALANCE_OF_TOKEN}${who}${padAddress(a.asset)}`,
+        ),
+      });
+    }
+  }
+  const settled = await Promise.allSettled(reads.map((r) => r.call));
+  const ethReads = settled.slice(0, PONS_ESCROWS.length);
+  if (!profileOk && ethReads.every((r) => r.status === "rejected")) {
+    throw new Error("Pons profile API and Robinhood Chain RPC both unreachable");
+  }
+  const balances: z.infer<typeof ponsBalance>[] = [];
+  settled.forEach((r, i) => {
+    if (r.status !== "fulfilled" || r.value === 0n) return;
+    const read = reads[i];
+    if (!read) return;
+    const amount = formatUnits(r.value.toString(), read.decimals);
+    balances.push({
+      stack: read.stack,
+      symbol: read.symbol,
+      address: read.asset,
+      decimals: read.decimals,
+      amountRaw: r.value.toString(),
+      amount,
+      usd: read.priceUsd != null ? Number(amount) * read.priceUsd : null,
+    });
+  });
+  balances.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
+
+  // Pending (unswept) fees per token, creator share estimate. Only
+  // tokens paying this wallet; holder-routed fees are counted apart.
+  const v1Count = launches.filter((l) => l.protocol === "v1").length;
+  let holdersCount = 0;
+  const candidates = launches.filter((l) => {
+    if (l.protocol === "v1") return false;
+    if (l.fees?.recipient === "holders" || l.fees?.distributor) {
+      holdersCount += 1;
+      return false;
+    }
+    const recipient = l.fees?.creatorRecipient;
+    return !recipient || recipient.toLowerCase() === lower;
+  });
+  const toCheck = candidates.slice(0, PONS_TOKEN_CAP);
+  const tokens: z.infer<typeof ponsToken>[] = [];
+  const BATCH = 10;
+  for (let i = 0; i < toCheck.length; i += BATCH) {
+    const slice = toCheck.slice(i, i + BATCH);
+    const got = await Promise.all(
+      slice.map(async (l) => {
+        const stack = PONS_STACKS[(l.factory ?? "").toLowerCase()];
+        if (!stack) return null;
+        try {
+          let fee = 0n;
+          let tax = 0n;
+          // Graduated launches keep their curve address in the API,
+          // but fees accrue on the hook from then on.
+          const graduated = l.stage === "graduated" || !!l.poolId;
+          if (!graduated && l.curve && ADDRESS_RE.test(l.curve)) {
+            [fee, tax] = await Promise.all([
+              rhCall(l.curve, SEL_QUOTE_FEE_BALANCE),
+              rhCall(l.curve, SEL_CREATOR_TAX_BALANCE),
+            ]);
+          } else if (stack.hook && l.poolId && /^0x[0-9a-fA-F]{64}$/.test(l.poolId)) {
+            const currency = padAddress(
+              l.quote?.isNative || !l.quote?.address ? ZERO : l.quote.address,
+            );
+            const pool = l.poolId.slice(2).toLowerCase();
+            [fee, tax] = await Promise.all([
+              rhCall(stack.hook, `${SEL_PENDING_FEES}${pool}${currency}`),
+              rhCall(stack.hook, `${SEL_PENDING_CREATOR_TAX}${pool}${currency}`),
+            ]);
+          } else {
+            return null;
+          }
+          // Creator share: 70% of the trade fee + 100% of creator
+          // tax; with buyback on, half the quote share buys the
+          // token back instead of paying out in the quote asset.
+          let creatorFee = (fee * 70n) / 100n;
+          if (l.buybackEnabled) creatorFee /= 2n;
+          const pending = creatorFee + tax;
+          if (pending === 0n) return null;
+          const quoteDecimals =
+            typeof l.quote?.decimals === "number" ? l.quote.decimals : 18;
+          const quoteAddress = l.quote?.address ?? ZERO;
+          const amount = formatUnits(pending.toString(), quoteDecimals);
+          const price = usdOf(quoteAddress);
+          return {
+            address: l.address,
+            name: l.name?.trim() || "Unknown token",
+            symbol: l.symbol ?? "?",
+            protocol: l.protocol ?? "",
+            stage: l.stage ?? "",
+            quoteSymbol: l.quote?.symbol ?? "ETH",
+            quoteAddress,
+            quoteDecimals,
+            pendingRaw: pending.toString(),
+            pendingAmount: amount,
+            pendingUsd: price != null ? Number(amount) * price : null,
+            claimUrl: `https://ponsfamily.com/launchpad/${l.address}`,
+          } satisfies z.infer<typeof ponsToken>;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const row of got) if (row) tokens.push(row);
+  }
+  tokens.sort((a, b) => (b.pendingUsd ?? -1) - (a.pendingUsd ?? -1));
+
+  const sumUsd = (values: Array<number | null>): number | null => {
+    const parts = values.filter((v): v is number => v != null);
+    return parts.length > 0 ? parts.reduce((a, b) => a + b, 0) : null;
+  };
+  return {
+    status: "ok" as const,
+    tokenCount: launches.length,
+    checkedCount: toCheck.length,
+    truncated: candidates.length > toCheck.length,
+    v1Count,
+    holdersCount,
+    balances,
+    tokens,
+    totalUsd: sumUsd(balances.map((b) => b.usd)),
+    pendingUsd: sumUsd(tokens.map((t) => t.pendingUsd)),
+  };
 }
