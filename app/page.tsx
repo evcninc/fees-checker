@@ -7,6 +7,7 @@ const clankerLogo = "/clanker-logo.jpg";
 const montraLogo = "/montra-logo.png";
 const bankrLogo = "/bankr-logo.jpg";
 const ponsLogo = "/pons-logo.png";
+const flaunchLogo = "/flaunch-logo.png";
 const feesCheckerLogo = "/fees-checker-logo.webp";
 
 type Result = CheckResponse;
@@ -16,6 +17,7 @@ type MontraToken = Extract<Result["montra"], { status: "ok" }>["claimable"][numb
 type BankrToken = Extract<Result["bankr"], { status: "ok" }>["tokens"][number];
 type PonsBalance = Extract<Result["pons"], { status: "ok" }>["balances"][number];
 type PonsToken = Extract<Result["pons"], { status: "ok" }>["tokens"][number];
+type FlaunchBalance = Extract<Result["flaunch"], { status: "ok" }>["balances"][number];
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const GAS_HINT_WEI = 100_000_000_000_000n; // 0.0001 HYPE
@@ -100,8 +102,9 @@ export default function Page() {
               Paste a wallet address to see claimable creator fees across{" "}
               <span className="font-semibold text-[var(--text)]">Clanker</span>,{" "}
               <span className="font-semibold text-[var(--text)]">Montra</span>,{" "}
-              <span className="font-semibold text-[var(--text)]">Bankr</span>, and{" "}
-              <span className="font-semibold text-[var(--text)]">Pons</span> — every supported
+              <span className="font-semibold text-[var(--text)]">Bankr</span>,{" "}
+              <span className="font-semibold text-[var(--text)]">Pons</span>, and{" "}
+              <span className="font-semibold text-[var(--text)]">Flaunch</span> — every supported
               chain, in one check. No wallet connection, ever.
             </p>
             <div className="mt-6 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-[0_24px_60px_rgba(0,0,0,0.45)]">
@@ -150,7 +153,7 @@ export default function Page() {
 
       {pending && (
         <p className="mt-10 text-center text-sm text-[var(--dim)]">
-          Reading Clanker, Montra, Bankr, and Pons…
+          Reading Clanker, Montra, Bankr, Pons, and Flaunch…
         </p>
       )}
 
@@ -162,6 +165,7 @@ export default function Page() {
             <MontraSection result={result} />
             <BankrSection result={result} />
             <PonsSection result={result} />
+            <FlaunchSection result={result} />
           </div>
           <p className="mt-8 text-xs leading-relaxed text-[var(--dim)]">
             Checked {new Date(result.checkedAt).toLocaleString()} for{" "}
@@ -176,12 +180,13 @@ export default function Page() {
 
       {!result && !pending && (
         <>
-          <div className="mt-8 grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+          <div className="mt-8 grid grid-cols-2 gap-3 text-center sm:grid-cols-5">
             {[
               { logo: clankerLogo, name: "Clanker", sub: "7 chains" },
               { logo: montraLogo, name: "Montra", sub: "Elysium" },
               { logo: bankrLogo, name: "Bankr", sub: "7 chains" },
               { logo: ponsLogo, name: "Pons", sub: "Robinhood Chain" },
+              { logo: flaunchLogo, name: "Flaunch", sub: "5 chains" },
             ].map((m) => (
               <div
                 key={m.name}
@@ -303,14 +308,14 @@ function Hero() {
         <div>
           <p className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--dim)]">
             <span className="brand-gradient h-2 w-2 rounded-full" aria-hidden="true" />
-            Clanker · Montra · Bankr · Pons — all supported chains
+            Clanker · Montra · Bankr · Pons · Flaunch — all supported chains
           </p>
           <h1 className="mt-5 text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl">
             Every creator fee you can claim,{" "}
             <span className="brand-text">in one paste.</span>
           </h1>
           <p className="mt-5 max-w-xl text-base leading-relaxed text-[var(--dim)] sm:text-lg">
-            Launched tokens on Clanker, Montra, Bankr, or Pons? Fees Checker reads your claimable
+            Launched tokens on Clanker, Montra, Bankr, Pons, or Flaunch? Fees Checker reads your claimable
             creator fees live across every chain those markets support — grouped by market, chain,
             and token, with a claim button that lands on the right token page. Just paste your
             wallet address. Nothing to connect, nothing to sign.
@@ -331,7 +336,7 @@ function Hero() {
           </div>
           <dl className="mt-10 grid max-w-md grid-cols-3 gap-4">
             {[
-              { value: "4", label: "Markets checked" },
+              { value: "5", label: "Markets checked" },
               { value: "9", label: "Chains covered" },
               { value: "0", label: "Wallet connections" },
             ].map((stat) => (
@@ -354,12 +359,13 @@ function Hero() {
             alt="Fees Checker logo — a teal gradient E mark on black"
             className="relative aspect-square w-full rounded-3xl border border-[var(--border)] object-cover shadow-[0_32px_80px_rgba(0,0,0,0.55)]"
           />
-          <div className="relative mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="relative mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
             {[
               { logo: clankerLogo, name: "Clanker" },
               { logo: montraLogo, name: "Montra" },
               { logo: bankrLogo, name: "Bankr" },
               { logo: ponsLogo, name: "Pons" },
+              { logo: flaunchLogo, name: "Flaunch" },
             ].map((m) => (
               <div
                 key={m.name}
@@ -421,19 +427,30 @@ const MARKETS = [
     blurb:
       "Pons runs on Robinhood Chain only, and creators earn 70% of the 1% trade fee plus any creator tax, paid in the pair asset — ETH, USDG, or a tokenized stock. Claimable escrow balances are read on-chain per stack (v2 and v3), with fees still accruing on the curve or pool shown as pending sweep.",
   },
+  {
+    logo: flaunchLogo,
+    name: "Flaunch",
+    accentVar: "--flaunch",
+    href: "https://flaunch.gg/",
+    xUrl: "https://x.com/flaunchgg",
+    xHandle: "@flaunchgg",
+    chains: ["Base", "Robinhood Chain", "Ethereum", "Arbitrum", "Unichain"],
+    blurb:
+      "Creator revenue is paid in ETH and accrues in the Flaunch FeeEscrow. Fees Checker reads the legacy escrow plus the v1.3 multi-token escrow (native ETH and flETH keys) on-chain across all five chains Flaunch runs on.",
+  },
 ];
 
 function MarketsSection() {
   return (
     <section id="markets" aria-label="Supported markets" className="scroll-mt-24 py-10 sm:py-14">
       <h2 className="text-2xl font-bold sm:text-3xl">
-        Four markets. <span className="brand-text">Every chain they run on.</span>
+        Five markets. <span className="brand-text">Every chain they run on.</span>
       </h2>
       <p className="mt-2 max-w-2xl text-base text-[var(--dim)]">
-        One address check covers all of it — no switching networks, no opening four dashboards,
+        One address check covers all of it — no switching networks, no opening five dashboards,
         no guessing which chain a fee is sitting on.
       </p>
-      <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {MARKETS.map((market) => (
           <article
             key={market.name}
@@ -507,7 +524,7 @@ function PartnersSection() {
         Our <span className="brand-text">partners</span>
       </h2>
       <p className="mt-2 max-w-2xl text-base text-[var(--dim)]">
-        Fees Checker reads claimable creator fees from these four markets — and more are on
+        Fees Checker reads claimable creator fees from these five markets — and more are on
         the way.
       </p>
       <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -580,11 +597,11 @@ function HowItWorksSection() {
     },
     {
       title: "Fees are read live",
-      body: "Clanker, Montra, Bankr, and Pons are queried at check time across every supported chain. Results come back grouped by market, chain, and token, with USD estimates where a reliable price exists.",
+      body: "Clanker, Montra, Bankr, Pons, and Flaunch are queried at check time across every supported chain. Results come back grouped by market, chain, and token, with USD estimates where a reliable price exists.",
     },
     {
       title: "Claim on the market's own page",
-      body: "Each token row carries a claim button that opens that exact token on Clanker, Montra, Bankr, or Pons. Connect the creator wallet there and claim — funds always go to the fee owner.",
+      body: "Each token row carries a claim button that opens that exact token on Clanker, Montra, Bankr, Pons, or Flaunch. Connect the creator wallet there and claim — funds always go to the fee owner.",
     },
   ];
   return (
@@ -663,11 +680,11 @@ function FaqSection() {
   const faqs = [
     {
       q: "Do I need to connect my wallet?",
-      a: "No. Paste any wallet address and Fees Checker reads its claimable creator fees from public market data. You only connect a wallet on Clanker, Montra, Bankr, or Pons itself when you are ready to claim.",
+      a: "No. Paste any wallet address and Fees Checker reads its claimable creator fees from public market data. You only connect a wallet on Clanker, Montra, Bankr, Pons, or Flaunch itself when you are ready to claim.",
     },
     {
       q: "Which chains are checked?",
-      a: "Clanker is checked on Base, BNB Chain, Monad, Robinhood Chain, X Layer, Arc, and Elysium. Bankr is checked on Base, Robinhood Chain, Arbitrum, Arc, Ethereum, BNB Chain, and Elysium. Montra runs on Elysium only, and Pons runs on Robinhood Chain only. Retired Clanker chains are hidden by Clanker itself, so they are not shown.",
+      a: "Clanker is checked on Base, BNB Chain, Monad, Robinhood Chain, X Layer, Arc, and Elysium. Bankr is checked on Base, Robinhood Chain, Arbitrum, Arc, Ethereum, BNB Chain, and Elysium. Montra runs on Elysium only, Pons runs on Robinhood Chain only, and Flaunch is checked on Base, Robinhood Chain, Ethereum, Arbitrum, and Unichain. Retired Clanker chains are hidden by Clanker itself, so they are not shown.",
     },
     {
       q: "Why are my Montra fees not in HYPE?",
@@ -683,7 +700,7 @@ function FaqSection() {
     },
     {
       q: "Where do I actually claim?",
-      a: "On the market where the token launched. Every result row has a claim button that opens that token's page on Clanker, Montra, Bankr, or Pons. Connect the creator (fee-owner) wallet there — a small amount of that chain's gas token is needed, and the payout always goes to the fee owner.",
+      a: "On the market where the token launched. Every result row has a claim button that opens that token's page on Clanker, Montra, Bankr, Pons, or Flaunch. Connect the creator (fee-owner) wallet there — a small amount of that chain's gas token is needed, and the payout always goes to the fee owner.",
     },
     {
       q: "Is it safe to paste my address here?",
@@ -727,7 +744,7 @@ function FaqSection() {
           <div className="min-w-0 flex-1">
             <p className="text-lg font-bold">Fees sitting unclaimed?</p>
             <p className="mt-1 text-sm text-[var(--dim)]">
-              One paste checks Clanker, Montra, Bankr, and Pons across every supported chain.
+              One paste checks Clanker, Montra, Bankr, Pons, and Flaunch across every supported chain.
             </p>
           </div>
           <a
@@ -759,7 +776,7 @@ function SiteFooter() {
               </p>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-              A read-only checker for claimable creator fees on Clanker, Montra, Bankr, and Pons.
+              A read-only checker for claimable creator fees on Clanker, Montra, Bankr, Pons, and Flaunch.
               Paste an address, see what is claimable, claim on the market's own page.
             </p>
             <a
@@ -816,7 +833,7 @@ function SiteFooter() {
         </div>
         <p className="mt-10 border-t border-[var(--border)] pt-5 text-xs leading-relaxed text-[var(--dim)]">
           Fees Checker is an independent read-only tool and is not affiliated with Clanker,
-          Montra, Bankr, or Pons. Amounts are read live at check time and can change as new trades
+          Montra, Bankr, Pons, or Flaunch. Amounts are read live at check time and can change as new trades
           land — always confirm the claimable balance on the market's own page before claiming.
           Never enter a private key or seed phrase on any fee-claiming site.
         </p>
@@ -906,9 +923,10 @@ function TotalsStrip({ result }: { result: Result }) {
   const bankrUsd = result.bankr.status === "ok" ? result.bankr.totalUsd : null;
   const montraUsd = result.montra.status === "ok" ? result.montra.totalUsd : null;
   const ponsUsd = result.pons.status === "ok" ? result.pons.totalUsd : null;
+  const flaunchUsd = result.flaunch.status === "ok" ? result.flaunch.totalUsd : null;
   const grandUsd =
-    clankerUsd != null || bankrUsd != null || montraUsd != null || ponsUsd != null
-      ? (clankerUsd ?? 0) + (bankrUsd ?? 0) + (montraUsd ?? 0) + (ponsUsd ?? 0)
+    clankerUsd != null || bankrUsd != null || montraUsd != null || ponsUsd != null || flaunchUsd != null
+      ? (clankerUsd ?? 0) + (bankrUsd ?? 0) + (montraUsd ?? 0) + (ponsUsd ?? 0) + (flaunchUsd ?? 0)
       : null;
   // Montra fees are paid in each pool's pair token, so the Montra total is
   // one subtotal per pair currency — never a single summed number.
@@ -949,6 +967,16 @@ function TotalsStrip({ result }: { result: Result }) {
             : (fmtUsd(0) ?? "—"),
       accentVar: "--pons",
     },
+    {
+      label: "Flaunch",
+      value:
+        result.flaunch.status === "error"
+          ? "—"
+          : result.flaunch.balances.length > 0
+            ? `${fmtAmount(result.flaunch.totalEth)} ETH`
+            : (fmtUsd(0) ?? "—"),
+      accentVar: "--flaunch",
+    },
   ];
 
   return (
@@ -959,12 +987,12 @@ function TotalsStrip({ result }: { result: Result }) {
           <p className="font-mono text-xl font-semibold text-[var(--accent)]">
             {fmtUsd(grandUsd)}
             <span className="ml-2 text-xs font-normal text-[var(--dim)]">
-              Clanker + Bankr + Pons + Montra non-HYPE pairs; HYPE fees stay in HYPE
+              Clanker + Bankr + Pons + Flaunch + Montra non-HYPE pairs; HYPE fees stay in HYPE
             </span>
           </p>
         )}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
         {cells.map((c) => (
           <div key={c.label} className="min-w-0">
             <p className="text-xs text-[var(--dim)]">{c.label}</p>
@@ -1637,6 +1665,79 @@ function PonsTokenRow({ token: t }: { token: PonsToken }) {
         href={t.claimUrl}
         label={`Open ${t.name} on Pons to claim its fees`}
         text="Open on Pons"
+      />
+    </li>
+  );
+}
+
+// ---------- Flaunch ----------
+
+function FlaunchSection({ result }: { result: Result }) {
+  const section = result.flaunch;
+  return (
+    <SectionShell
+      logo={flaunchLogo}
+      logoAlt="Flaunch logo"
+      title="Flaunch"
+      chain="Base · Robinhood Chain · Ethereum · Arbitrum · Unichain"
+      accentVar="--flaunch"
+      source="Creator revenue is paid in ETH and accrues in the Flaunch FeeEscrow. Claimable now is your escrow balance read on-chain — the legacy escrow plus the v1.3 multi-token escrow (native ETH and flETH keys) — across every chain Flaunch runs on."
+      total={
+        section.status === "ok" && section.balances.length > 0
+          ? `${fmtAmount(section.totalEth)} ETH`
+          : null
+      }
+    >
+      {section.status === "error" ? (
+        <SectionError error={section.error} />
+      ) : section.balances.length === 0 ? (
+        <EmptyNote>
+          No claimable Flaunch creator revenue for this wallet right now — balances are either
+          zero or already claimed.
+        </EmptyNote>
+      ) : (
+        <>
+          <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--dim)]">
+            Claimable now — in the fee escrow
+            {fmtUsd(section.totalUsd) && (
+              <span className="font-normal normal-case"> ≈ {fmtUsd(section.totalUsd)}</span>
+            )}
+          </h3>
+          <ul className="mt-1 flex flex-col divide-y divide-[var(--border)]">
+            {section.balances.map((b) => (
+              <FlaunchBalanceRow key={`${b.chainId}-${b.escrow}`} balance={b} />
+            ))}
+          </ul>
+          <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+            Claim on Flaunch with the creator wallet (a little ETH on that chain for gas) —{" "}
+            <a href="https://flaunch.gg/" target="_blank" rel="noreferrer" className="underline">
+              flaunch.gg
+            </a>
+            .
+          </p>
+        </>
+      )}
+    </SectionShell>
+  );
+}
+
+function FlaunchBalanceRow({ balance: b }: { balance: FlaunchBalance }) {
+  const usd = fmtUsd(b.usd);
+  return (
+    <li className="flex items-center gap-3 py-3 first:pt-1 last:pb-0">
+      <div className="min-w-0 flex-1">
+        <p className="font-mono text-base font-semibold">
+          {fmtAmount(b.amount)} ETH
+          {usd && <span className="ml-2 text-sm font-normal text-[var(--dim)]">≈ {usd}</span>}
+        </p>
+        <p className="text-xs text-[var(--dim)]">
+          {b.chainName} ({b.chainId}) · {b.escrow}
+        </p>
+      </div>
+      <ClaimLink
+        href="https://flaunch.gg/"
+        label={`Open Flaunch to claim ${fmtAmount(b.amount)} ETH on ${b.chainName}`}
+        text="Claim on Flaunch"
       />
     </li>
   );
