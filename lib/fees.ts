@@ -1,7 +1,7 @@
 // Fee Checker — all reads happen server-side (the browser cannot fetch
 // these hosts directly; the Clanker API sends no CORS headers). The
 // Next.js route handler in app/api/check/route.ts calls checkFees() below.
-// One check covers the three markets in parallel; a failing market never
+// One check covers the five markets in parallel; a failing market never
 // sinks the others.
 //
 // Sources (verified live 11 Dec 2026, see DATA-PLAN.md):
@@ -52,6 +52,15 @@
 //   the creator tax, halved on the quote side when buyback is on.
 //   v1 tokens (Uniswap v3 pool + locker) have no escrow read, so
 //   only their count is reported. USD from the profile quoteUsd map.
+// - Flaunch (Base 8453, Ethereum 1, Arbitrum 42161, Unichain 130,
+//   Robinhood Chain 4663; docs.flaunch.gg + flayerlabs/flaunch-sdk
+//   addresses.ts, verified live 19 Dec 2026): creator revenue accrues
+//   in the FeeEscrow, paid in ETH. Legacy single-token escrow
+//   balances(address) plus v1.3.1 multi-token escrow
+//   balances(address,token) for native ETH (zero address) and flETH
+//   keys, read on-chain per chain. Verified with the FLAY royalty
+//   wallet 0x673A...75D9 holding ~0.19 ETH claimable on Base legacy
+//   escrow. Claim link goes to flaunch.gg (connect creator wallet).
 // - CoinGecko ETH/USD for valuing ETH/WETH amounts. HYPE is never
 //   converted to USD (no reliable price source for it).
 
@@ -179,6 +188,15 @@ const ponsToken = z.object({
   claimUrl: z.string(),
 });
 
+const flaunchBalance = z.object({
+  chainId: z.number(),
+  chainName: z.string(),
+  escrow: z.string(),
+  amountRaw: z.string(),
+  amount: z.string(),
+  usd: z.number().nullable(),
+});
+
 const checkResponse = z.object({
   address: z.string(),
   checkedAt: z.string(),
@@ -237,13 +255,22 @@ const checkResponse = z.object({
     }),
     sectionError,
   ]),
+  flaunch: z.union([
+    z.object({
+      status: z.literal("ok"),
+      balances: z.array(flaunchBalance),
+      totalEth: z.string(),
+      totalUsd: z.number().nullable(),
+    }),
+    sectionError,
+  ]),
 });
 
 export type CheckResponse = z.infer<typeof checkResponse>;
 
 /** Runs the full fee check for one wallet address. All reads are server-side. */
 export async function checkFees(address: string): Promise<CheckResponse> {
-  const [ethUsd, clanker, montra, bankr, pons] = await Promise.all([
+  const [ethUsd, clanker, montra, bankr, pons, flaunch] = await Promise.all([
     fetchEthUsd(),
     checkClanker(address).catch((e: unknown) => ({
       status: "error" as const,
@@ -260,6 +287,10 @@ export async function checkFees(address: string): Promise<CheckResponse> {
     checkPons(address).catch((e: unknown) => ({
       status: "error" as const,
       error: errText(e, "Could not reach Pons. Try again in a moment."),
+    })),
+    checkFlaunch(address).catch((e: unknown) => ({
+      status: "error" as const,
+      error: errText(e, "Could not read Flaunch escrows. Try again in a moment."),
     })),
   ]);
 
@@ -279,6 +310,15 @@ export async function checkFees(address: string): Promise<CheckResponse> {
     // the fallback (API down or nothing priced).
     if (clanker.totalUsd == null) clanker.totalUsd = any ? total : null;
   }
+  if (flaunch.status === "ok") {
+    let total = 0;
+    let any = false;
+    for (const b of flaunch.balances) {
+      b.usd = usdValue("ETH", b.amount, ethUsd);
+      if (b.usd != null) { total += b.usd; any = true; }
+    }
+    flaunch.totalUsd = any ? total : null;
+  }
   if (bankr.status === "ok") {
     bankr.totalUsd =
       ethUsd != null ? Number(bankr.totalWeth) * ethUsd : null;
@@ -292,6 +332,7 @@ export async function checkFees(address: string): Promise<CheckResponse> {
     montra,
     bankr,
     pons,
+    flaunch,
   };
 }
 
@@ -1165,5 +1206,76 @@ async function checkPons(address: string) {
     tokens,
     totalUsd: sumUsd(balances.map((b) => b.usd)),
     pendingUsd: sumUsd(tokens.map((t) => t.pendingUsd)),
+  };
+}
+
+// ---------- Flaunch (creator revenue escrows, paid in ETH) ----------
+
+const SEL_BALANCES = "0x27e235e3"; // balances(address)
+const SEL_BALANCES_TOKEN = "0xc23f001f"; // balances(address,address)
+
+const FLAUNCH_CHAINS: Array<{
+  chainId: number;
+  chainName: string;
+  rpc: string;
+  legacyEscrow?: string;
+  multiEscrow?: string;
+  flEth?: string;
+}> = [
+  { chainId: 8453, chainName: "Base", rpc: BASE_RPC, legacyEscrow: "0x72e6f7948b1B1A343B477F39aAbd2E35E6D27dde", multiEscrow: "0x17fbf54d6d15ebff82eee77e616f701952d08bb4", flEth: "0x000000000D564D5be76f7f0d28fE52605afC7Cf8" },
+  { chainId: 4663, chainName: "Robinhood Chain", rpc: ROBINHOOD_RPC, legacyEscrow: "0x77A4513CDbE72bBfa8CEE7890D244B66b47f9573", multiEscrow: "0x4fb9de6bbe970a49c19fb967f937351728c01b8f", flEth: "0x00000000043C1117DAFA3A3D0C7148Eb48B30130" },
+  { chainId: 1, chainName: "Ethereum", rpc: "https://ethereum-rpc.publicnode.com", legacyEscrow: "0x77A4513CDbE72bBfa8CEE7890D244B66b47f9573", multiEscrow: "0xd992F465d55B005E8D2Aff9fcE977Cb78f5652e0", flEth: "0x000000000bB1f9944965c64066D10038a84F9af2" },
+  { chainId: 42161, chainName: "Arbitrum", rpc: "https://arb1.arbitrum.io/rpc", multiEscrow: "0x635B4afCf977ed946BDa31fc7E381c970159077a" },
+  { chainId: 130, chainName: "Unichain", rpc: "https://mainnet.unichain.org", legacyEscrow: "0x77A4513CDbE72bBfa8CEE7890D244B66b47f9573", flEth: "0x000000000DD39073Cfc60e7102288ccBd7Bf23fE" },
+];
+
+async function rpcCall(rpc: string, to: string, data: string): Promise<bigint> {
+  const out = (await fetchJson(rpc, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": "Mozilla/5.0" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to, data }, "latest"] }),
+  })) as { result?: string; error?: { message?: string } };
+  if (out.error) throw new Error(out.error.message ?? "RPC error");
+  if (!out.result || out.result === "0x") return 0n;
+  return BigInt(out.result);
+}
+
+async function checkFlaunch(address: string) {
+  const who = padAddress(address);
+  const reads: Array<{ chainId: number; chainName: string; escrow: string; call: Promise<bigint> }> = [];
+  for (const c of FLAUNCH_CHAINS) {
+    if (c.legacyEscrow) {
+      reads.push({ chainId: c.chainId, chainName: c.chainName, escrow: "FeeEscrow", call: rpcCall(c.rpc, c.legacyEscrow, `${SEL_BALANCES}${who}`) });
+    }
+    if (c.multiEscrow) {
+      reads.push({ chainId: c.chainId, chainName: c.chainName, escrow: "FeeEscrow v1.3 (ETH)", call: rpcCall(c.rpc, c.multiEscrow, `${SEL_BALANCES_TOKEN}${who}${padAddress(ZERO)}`) });
+      if (c.flEth) {
+        reads.push({ chainId: c.chainId, chainName: c.chainName, escrow: "FeeEscrow v1.3 (flETH)", call: rpcCall(c.rpc, c.multiEscrow, `${SEL_BALANCES_TOKEN}${who}${padAddress(c.flEth)}`) });
+      }
+    }
+  }
+  const settled = await Promise.allSettled(reads.map((r) => r.call));
+  const balances: Array<z.infer<typeof flaunchBalance>> = [];
+  let totalRaw = 0n;
+  let failures = 0;
+  settled.forEach((res, i) => {
+    if (res.status === "rejected") { failures++; return; }
+    if (res.value <= 0n) return;
+    totalRaw += res.value;
+    balances.push({
+      chainId: reads[i]!.chainId,
+      chainName: reads[i]!.chainName,
+      escrow: reads[i]!.escrow,
+      amountRaw: res.value.toString(),
+      amount: formatUnits(res.value.toString(), 18),
+      usd: null,
+    });
+  });
+  if (failures === reads.length) throw new Error("All Flaunch escrow reads failed");
+  return {
+    status: "ok" as const,
+    balances,
+    totalEth: formatUnits(totalRaw.toString(), 18),
+    totalUsd: null as number | null,
   };
 }
