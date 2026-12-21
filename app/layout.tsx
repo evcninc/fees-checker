@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   icons: { icon: "/fees-checker-logo.webp" },
   other: {
     "virtual-protocol-site-verification": "ba1a998070c649ae37342a30c6280f84",
+    "flaunch-site-verification": "0xD369c6aE620b8465c1CAB495017DC0449b5C14C5",
   },
 };
 
